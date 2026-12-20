@@ -250,19 +250,38 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     socket.on('disconnect', () => setSocketStatus('disconnected'));
     socket.on('connect_error', () => setSocketStatus('disconnected'));
 
-    socket.on('snapshot', (payload: { cars?: CarWithLiveState[] }) => {
-      if (payload?.cars) setCars(payload.cars);
-    });
+    socket.on(
+      'snapshot',
+      (snapshotList: Array<{ carId: string; position: CarPosition | null; status: CarStatus }>) => {
+        if (!Array.isArray(snapshotList)) return;
+        const byId = new Map(snapshotList.map((item) => [item.carId, item]));
+        setCars((prev) =>
+          prev.map((c) => {
+            const snap = byId.get(c.id);
+            if (!snap) return c;
+            return {
+              ...c,
+              position: snap.position ?? c.position,
+              status: snap.status ?? c.status,
+            };
+          }),
+        );
+      },
+    );
 
-    socket.on('position:update', (pos: CarPosition) => {
-      setCars((prev) =>
-        prev.map((c) => {
-          if (c.id !== pos.carId) return c;
-          const status: CarStatus = pos.speed > 2 ? 'moving' : 'idle';
-          return { ...c, position: pos, status };
-        }),
-      );
-    });
+    socket.on(
+      'position:update',
+      (payload: { carId: string; position: CarPosition; status: CarStatus }) => {
+        if (!payload?.carId || !payload?.position) return;
+        setCars((prev) =>
+          prev.map((c) =>
+            c.id === payload.carId
+              ? { ...c, position: payload.position, status: payload.status }
+              : c,
+          ),
+        );
+      },
+    );
 
     socket.on('car:offline', (payload: { carId: string }) => {
       setCars((prev) =>

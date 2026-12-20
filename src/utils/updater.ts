@@ -1,6 +1,6 @@
 import { Linking, Platform } from 'react-native';
 
-export const APP_VERSION = '1.0.6';
+export const APP_VERSION = '1.0.7';
 const GITHUB_RELEASES_API =
   'https://api.github.com/repos/YahyaElBaw/GPS-Tracker-MobileApp/releases/latest';
 
