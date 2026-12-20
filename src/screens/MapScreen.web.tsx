@@ -182,73 +182,80 @@ export default function MapScreen({ token, user, onLogout }: Props) {
 
   useEffect(() => {
     let mounted = true;
-    async function load() {
+    let socket: Socket | null = null;
+
+    async function init() {
       try {
         const res = await apiClient.get('/cars');
         if (!mounted) return;
         const list: CarWithLiveState[] = res.data || [];
         setCars(list);
-      } catch {
-        // handled by interceptor
+      } catch (err: any) {
+        if (err?.response?.status === 401 && mounted) {
+          onLogout();
+          return;
+        }
       } finally {
         if (mounted) setLoading(false);
       }
-    }
-    load();
 
-    const socket = io(`${API_BASE_URL}/live`, {
-      auth: { token },
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-    });
-    socketRef.current = socket;
+      if (!mounted) return;
+      socket = io(`${API_BASE_URL}/live`, {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+      });
+      socketRef.current = socket;
 
-    socket.on('connect', () => setSocketStatus('connected'));
-    socket.on('disconnect', () => setSocketStatus('disconnected'));
-    socket.on('connect_error', () => setSocketStatus('disconnected'));
+      socket.on('connect', () => setSocketStatus('connected'));
+      socket.on('disconnect', () => setSocketStatus('disconnected'));
+      socket.on('connect_error', () => setSocketStatus('disconnected'));
 
-    socket.on(
-      'snapshot',
-      (snapshotList: Array<{ carId: string; position: CarPosition | null; status: CarStatus }>) => {
-        if (!Array.isArray(snapshotList)) return;
-        const byId = new Map(snapshotList.map((item) => [item.carId, item]));
-        setCars((prev) =>
-          prev.map((c) => {
-            const snap = byId.get(c.id);
-            if (!snap) return c;
-            return {
-              ...c,
-              position: snap.position ?? c.position,
-              status: snap.status ?? c.status,
-            };
-          }),
-        );
-      },
-    );
-
-    socket.on(
-      'position:update',
-      (payload: { carId: string; position: CarPosition; status: CarStatus }) => {
-        if (!payload?.carId || !payload?.position) return;
-        setCars((prev) =>
-          prev.map((c) =>
-            c.id === payload.carId
-              ? { ...c, position: payload.position, status: payload.status }
-              : c,
-          ),
-        );
-      },
-    );
-
-    socket.on('car:offline', (payload: { carId: string }) => {
-      setCars((prev) =>
-        prev.map((c) => (c.id === payload.carId ? { ...c, status: 'offline' } : c)),
+      socket.on(
+        'snapshot',
+        (snapshotList: Array<{ carId: string; position: CarPosition | null; status: CarStatus }>) => {
+          if (!Array.isArray(snapshotList)) return;
+          const byId = new Map(snapshotList.map((item) => [item.carId, item]));
+          setCars((prev) =>
+            prev.map((c) => {
+              const snap = byId.get(c.id);
+              if (!snap) return c;
+              return {
+                ...c,
+                position: snap.position ?? c.position,
+                status: snap.status ?? c.status,
+              };
+            }),
+          );
+        },
       );
-    });
+
+      socket.on(
+        'position:update',
+        (payload: { carId: string; position: CarPosition; status: CarStatus }) => {
+          if (!payload?.carId || !payload?.position) return;
+          setCars((prev) =>
+            prev.map((c) =>
+              c.id === payload.carId
+                ? { ...c, position: payload.position, status: payload.status }
+                : c,
+            ),
+          );
+        },
+      );
+
+      socket.on('car:offline', (payload: { carId: string }) => {
+        setCars((prev) =>
+          prev.map((c) => (c.id === payload.carId ? { ...c, status: 'offline' } : c)),
+        );
+      });
+    }
+
+    init();
 
     return () => {
       mounted = false;
-      socket.disconnect();
+      socket?.disconnect();
     };
   }, [token]);
 
