@@ -2,22 +2,17 @@
   "expo": {
     "name": "AutoTrack",
     "slug": "autotrack-mobile",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "image": "./assets/icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#111528"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.autotrack.mobile"
     },
     "android": {
       "package": "com.autotrack.mobile",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#111528"
@@ -27,6 +22,9 @@
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/icon.png"
-    }
+    },
+    "plugins": [
+      "expo-font"
+    ]
   }
 }

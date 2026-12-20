@@ -11,7 +11,8 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
-import MapView, { Marker } from 'react-native-maps';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+const MapWebView = WebView as React.ComponentType<any>;
 import { io, Socket } from 'socket.io-client';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +20,7 @@ import { API_BASE_URL, apiClient } from '../api';
 import BrandBubble from '../components/BrandBubble';
 import { getStatusColor, getStatusLabel, getTheme } from '../theme';
 import { CarPosition, CarStatus, CarWithLiveState, User } from '../types';
+import { resolveCarHexColor } from '../utils/carBrands';
 import { checkMobileUpdate, triggerAppUpdate, UpdateInfo } from '../utils/updater';
 
 interface Props {
@@ -33,20 +35,93 @@ const STATUS_RANK: Record<CarStatus, number> = {
   offline: 2,
 };
 
-const TUNISIA_REGION = {
-  latitude: 34.2,
-  longitude: 10.1,
-  latitudeDelta: 3.5,
-  longitudeDelta: 3.5,
-};
+const LEAFLET_HTML = `<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #111528; }
+    .leaflet-control-attribution { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>
+    var map = L.map('map', { center: [34.2, 10.1], zoom: 7, zoomControl: false });
+    var tileLayer = L.tileLayer('https://mt0.google.com/vt/lyrs=y&hl=fr&x={x}&y={y}&z={z}', { maxZoom: 20 }).addTo(map);
+    var markers = {};
+
+    function setMapType(type) {
+      if (tileLayer) map.removeLayer(tileLayer);
+      var url = type === 'hybrid'
+        ? 'https://mt0.google.com/vt/lyrs=y&hl=fr&x={x}&y={y}&z={z}'
+        : 'https://mt0.google.com/vt/lyrs=m&hl=fr&x={x}&y={y}&z={z}';
+      tileLayer = L.tileLayer(url, { maxZoom: 20 }).addTo(map);
+    }
+
+    function updateMarkers(cars, selectedId) {
+      var seen = {};
+      cars.forEach(function(car) {
+        if (!car.lat || !car.lng) return;
+        seen[car.id] = true;
+        var isSel = car.id === selectedId;
+        var arrowHtml = (car.heading !== null && car.heading !== undefined)
+          ? '<div style="position:absolute;inset:0;transform:rotate(' + car.heading + 'deg);display:flex;justify-content:center;align-items:flex-start;"><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:8px solid ' + car.ringColor + ';"></div></div>'
+          : '';
+        var html = '<div style="position:relative;width:48px;height:48px;display:flex;align-items:center;justify-content:center;transform:scale(' + (isSel ? 1.15 : 1) + ');">'
+          + arrowHtml
+          + '<div style="width:30px;height:30px;border-radius:15px;background:' + car.bgHex + ';border:3px solid ' + car.ringColor + ';display:flex;align-items:center;justify-content:center;color:' + car.fgHex + ';font-size:12px;font-weight:800;box-shadow:0 2px 8px rgba(0,0,0,0.45);">'
+          + car.letter
+          + '</div></div>';
+        var icon = L.divIcon({ className: '', html: html, iconSize: [48, 48], iconAnchor: [24, 24] });
+        if (markers[car.id]) {
+          markers[car.id].setLatLng([car.lat, car.lng]);
+          markers[car.id].setIcon(icon);
+        } else {
+          var m = L.marker([car.lat, car.lng], { icon: icon }).addTo(map);
+          m.on('click', function() {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'selectCar', carId: car.id }));
+          });
+          markers[car.id] = m;
+        }
+      });
+      Object.keys(markers).forEach(function(id) {
+        if (!seen[id]) {
+          map.removeLayer(markers[id]);
+          delete markers[id];
+        }
+      });
+    }
+
+    function handleMsg(raw) {
+      try {
+        var msg = JSON.parse(raw);
+        if (msg.type === 'markers') updateMarkers(msg.cars, msg.selectedId);
+        else if (msg.type === 'mapType') setMapType(msg.value);
+        else if (msg.type === 'focus') map.setView([msg.lat, msg.lng], msg.zoom || 15, { animate: true });
+        else if (msg.type === 'pan') map.panTo([msg.lat, msg.lng], { animate: true });
+        else if (msg.type === 'fit' && msg.coords.length > 0) {
+          map.fitBounds(L.latLngBounds(msg.coords), { padding: [60, 60] });
+        }
+      } catch (e) {}
+    }
+
+    document.addEventListener('message', function(e) { handleMsg(e.data); });
+    window.addEventListener('message', function(e) { handleMsg(e.data); });
+  </script>
+</body>
+</html>`;
 
 export default function MapScreen({ token, user, onLogout }: Props) {
   const scheme = useColorScheme();
   const theme = getTheme(scheme);
   const insets = useSafeAreaInsets();
-  const mapRef = useRef<MapView | null>(null);
+  const webViewRef = useRef<any>(null);
   const socketRef = useRef<Socket | null>(null);
 
+  const [webReady, setWebReady] = useState(false);
   const [cars, setCars] = useState<CarWithLiveState[]>([]);
   const [loading, setLoading] = useState(true);
   const [socketStatus, setSocketStatus] = useState<'connected' | 'connecting' | 'disconnected'>('connecting');
@@ -58,6 +133,16 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CarStatus>('all');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+
+  const activeCars = useMemo(() => cars.filter((c) => c.status === 'moving'), [cars]);
+  const selectedCar = useMemo(
+    () => cars.find((c) => c.id === selectedCarId) || null,
+    [cars, selectedCarId],
+  );
+
+  function postToMap(payload: object) {
+    webViewRef.current?.postMessage(JSON.stringify(payload));
+  }
 
   useEffect(() => {
     let mounted = true;
@@ -73,8 +158,6 @@ export default function MapScreen({ token, user, onLogout }: Props) {
       clearInterval(timer);
     };
   }, []);
-
-  const activeCars = useMemo(() => cars.filter((c) => c.status === 'moving'), [cars]);
 
   useEffect(() => {
     if (activeCars.length > 0 && !userClosedDrawer && drawerMode === 'closed') {
@@ -113,11 +196,6 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     }),
   ).current;
 
-  const selectedCar = useMemo(
-    () => cars.find((c) => c.id === selectedCarId) || null,
-    [cars, selectedCarId],
-  );
-
   const metrics = useMemo(() => {
     let moving = 0;
     let idle = 0;
@@ -147,27 +225,24 @@ export default function MapScreen({ token, user, onLogout }: Props) {
 
   useEffect(() => {
     let mounted = true;
-
-    async function init() {
+    async function load() {
       try {
-        const res = await apiClient.get<CarWithLiveState[]>('/cars');
+        const res = await apiClient.get('/cars');
         if (!mounted) return;
-        setCars(res.data);
-        setTimeout(() => fitAllCars(res.data), 250);
+        const list: CarWithLiveState[] = res.data || [];
+        setCars(list);
       } catch {
-        // handled by UI
+        // handled by interceptor
       } finally {
         if (mounted) setLoading(false);
       }
     }
-
-    init();
+    load();
 
     const socket = io(`${API_BASE_URL}/live`, {
       auth: { token },
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 20,
-      reconnectionDelay: 2000,
+      reconnection: true,
     });
     socketRef.current = socket;
 
@@ -175,37 +250,23 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     socket.on('disconnect', () => setSocketStatus('disconnected'));
     socket.on('connect_error', () => setSocketStatus('disconnected'));
 
-    socket.on(
-      'snapshot',
-      (list: Array<{ carId: string; position: CarPosition | null; status: CarStatus }>) => {
-        setCars((prev) => {
-          const map = new Map(list.map((i) => [i.carId, i]));
-          return prev.map((car) => {
-            const upd = map.get(car.id);
-            return upd && upd.position
-              ? { ...car, position: upd.position, status: upd.status }
-              : car;
-          });
-        });
-      },
-    );
+    socket.on('snapshot', (payload: { cars?: CarWithLiveState[] }) => {
+      if (payload?.cars) setCars(payload.cars);
+    });
 
-    socket.on(
-      'position:update',
-      (payload: { carId: string; position: CarPosition; status: CarStatus }) => {
-        setCars((prev) =>
-          prev.map((car) =>
-            car.id === payload.carId
-              ? { ...car, position: payload.position, status: payload.status }
-              : car,
-          ),
-        );
-      },
-    );
+    socket.on('position:update', (pos: CarPosition) => {
+      setCars((prev) =>
+        prev.map((c) => {
+          if (c.id !== pos.carId) return c;
+          const status: CarStatus = pos.speed > 2 ? 'moving' : 'idle';
+          return { ...c, position: pos, status };
+        }),
+      );
+    });
 
     socket.on('car:offline', (payload: { carId: string }) => {
       setCars((prev) =>
-        prev.map((car) => (car.id === payload.carId ? { ...car, status: 'offline' } : car)),
+        prev.map((c) => (c.id === payload.carId ? { ...c, status: 'offline' } : c)),
       );
     });
 
@@ -216,119 +277,83 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   }, [token]);
 
   useEffect(() => {
-    if (followCar && selectedCar?.position && mapRef.current) {
-      mapRef.current.animateToRegion(
-        {
-          latitude: selectedCar.position.lat,
-          longitude: selectedCar.position.lng,
-          latitudeDelta: 0.015,
-          longitudeDelta: 0.015,
-        },
-        600,
-      );
-    }
-  }, [followCar, selectedCar?.position?.lat, selectedCar?.position?.lng]);
+    if (!webReady) return;
+    postToMap({ type: 'mapType', value: mapType });
+  }, [webReady, mapType]);
 
-  function fitAllCars(sourceCars: CarWithLiveState[] = cars) {
-    const coords = sourceCars
-      .filter((c) => c.position && Number.isFinite(c.position.lat) && Number.isFinite(c.position.lng))
-      .map((c) => ({ latitude: c.position!.lat, longitude: c.position!.lng }));
-    if (coords.length > 0 && mapRef.current) {
-      mapRef.current.fitToCoordinates(coords, {
-        edgePadding: { top: 90, right: 40, bottom: 180, left: 40 },
-        animated: true,
+  useEffect(() => {
+    if (!webReady) return;
+    const payload = sortedFilteredCars
+      .filter((c) => c.position)
+      .map((c) => {
+        const bgHex = resolveCarHexColor(c.color);
+        return {
+          id: c.id,
+          lat: c.position!.lat,
+          lng: c.position!.lng,
+          heading: typeof c.position!.heading === 'number' ? c.position!.heading : null,
+          ringColor: c.id === selectedCarId ? theme.brand : getStatusColor(c.status),
+          bgHex,
+          fgHex: bgHex.toLowerCase() === '#ffffff' ? '#0B0D1A' : '#FFFFFF',
+          letter: (c.brand || 'V')[0].toUpperCase(),
+        };
       });
-    }
-  }
+    postToMap({ type: 'markers', cars: payload, selectedId: selectedCarId });
+  }, [webReady, sortedFilteredCars, selectedCarId, theme.brand]);
+
+  useEffect(() => {
+    if (!webReady || !followCar || !selectedCar?.position) return;
+    postToMap({ type: 'pan', lat: selectedCar.position.lat, lng: selectedCar.position.lng });
+  }, [webReady, followCar, selectedCar?.position?.lat, selectedCar?.position?.lng]);
 
   function handleSelectCar(car: CarWithLiveState) {
     setSelectedCarId(car.id);
     setFollowCar(true);
     setDrawerMode(activeCars.length > 0 && !userClosedDrawer ? 'peek' : 'closed');
-    if (car.position && mapRef.current) {
-      mapRef.current.animateToRegion(
-        {
-          latitude: car.position.lat,
-          longitude: car.position.lng,
-          latitudeDelta: 0.012,
-          longitudeDelta: 0.012,
-        },
-        600,
-      );
+    if (car.position) {
+      postToMap({ type: 'focus', lat: car.position.lat, lng: car.position.lng, zoom: 15 });
     }
   }
 
   function handleStopFollow() {
     setFollowCar(false);
     setSelectedCarId(null);
-    fitAllCars();
+    const coords = cars
+      .filter((c) => c.position)
+      .map((c) => [c.position!.lat, c.position!.lng]);
+    if (coords.length > 0) {
+      postToMap({ type: 'fit', coords });
+    }
   }
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bgApp }]}>
-      <MapView
-        ref={mapRef}
+      <MapWebView
+        ref={webViewRef}
+        source={{ html: LEAFLET_HTML }}
         style={StyleSheet.absoluteFill}
-        initialRegion={TUNISIA_REGION}
-        mapType={mapType}
-        showsCompass={false}
-      >
-        {sortedFilteredCars.map((car) => {
-          if (!car.position) return null;
-          const isSelected = car.id === selectedCarId;
-          const statusColor = getStatusColor(car.status);
-          const hasHeading = typeof car.position.heading === 'number' && !Number.isNaN(car.position.heading);
-          const ringColor = isSelected ? theme.brand : statusColor;
-          return (
-            <Marker
-              key={car.id}
-              coordinate={{ latitude: car.position.lat, longitude: car.position.lng }}
-              anchor={{ x: 0.5, y: 0.5 }}
-              onPress={() => handleSelectCar(car)}
-              title={`${car.brand} ${car.model}`}
-              description={`${car.plate} · ${Math.round(car.position.speed)} km/h`}
-            >
-              <View
-                style={[
-                  styles.markerWrapper,
-                  { transform: [{ scale: isSelected ? 1.15 : 1 }] },
-                ]}
-              >
-                {hasHeading && (
-                  <View
-                    style={[
-                      styles.headingOrbit,
-                      { transform: [{ rotate: `${car.position.heading}deg` }] },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.headingArrow,
-                        { borderBottomColor: ringColor },
-                      ]}
-                    />
-                  </View>
-                )}
-                <View
-                  style={[
-                    styles.markerOuter,
-                    {
-                      borderColor: ringColor,
-                      backgroundColor: car.color || '#181D36',
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="car-sport"
-                    size={16}
-                    color={car.color?.toLowerCase() === '#ffffff' ? '#0B0D1A' : '#FFFFFF'}
-                  />
-                </View>
-              </View>
-            </Marker>
-          );
-        })}
-      </MapView>
+        originWhitelist={['*']}
+        javaScriptEnabled
+        domStorageEnabled
+        onLoadEnd={() => {
+          setWebReady(true);
+          const coords = cars
+            .filter((c) => c.position)
+            .map((c) => [c.position!.lat, c.position!.lng]);
+          if (coords.length > 0) postToMap({ type: 'fit', coords });
+        }}
+        onMessage={(e: WebViewMessageEvent) => {
+          try {
+            const msg = JSON.parse(e.nativeEvent.data);
+            if (msg.type === 'selectCar') {
+              const found = cars.find((c) => c.id === msg.carId);
+              if (found) handleSelectCar(found);
+            }
+          } catch {
+            // ignore
+          }
+        }}
+      />
 
       {/* Top Floating Bar */}
       <View
@@ -367,10 +392,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
           {updateInfo?.hasUpdate && (
             <Pressable
               onPress={() => triggerAppUpdate(updateInfo)}
-              style={[
-                styles.updateBtn,
-                { backgroundColor: theme.brand },
-              ]}
+              style={[styles.updateBtn, { backgroundColor: theme.brand }]}
             >
               <Ionicons name="cloud-download-outline" size={14} color="#FFFFFF" />
               <Text style={styles.updateBtnText}>v{updateInfo.latestVersion}</Text>
@@ -524,7 +546,9 @@ export default function MapScreen({ token, user, onLogout }: Props) {
             <View style={styles.handleBar} />
             <View style={styles.drawerSummary}>
               <Pressable
-                onPress={() => setDrawerMode((m) => (m === 'open' ? (activeCars.length > 0 ? 'peek' : 'closed') : 'open'))}
+                onPress={() =>
+                  setDrawerMode((m) => (m === 'open' ? (activeCars.length > 0 ? 'peek' : 'closed') : 'open'))
+                }
                 style={{ flex: 1 }}
               >
                 <Text style={[styles.carTitle, { color: theme.textPrimary }]}>
@@ -539,7 +563,9 @@ export default function MapScreen({ token, user, onLogout }: Props) {
 
               <View style={styles.topActions}>
                 <Pressable
-                  onPress={() => setDrawerMode((m) => (m === 'open' ? (activeCars.length > 0 ? 'peek' : 'closed') : 'open'))}
+                  onPress={() =>
+                    setDrawerMode((m) => (m === 'open' ? (activeCars.length > 0 ? 'peek' : 'closed') : 'open'))
+                  }
                   style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
                 >
                   <Ionicons
@@ -730,36 +756,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-  },
-  markerWrapper: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headingOrbit: {
-    position: 'absolute',
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-  },
-  headingArrow: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 5,
-    borderRightWidth: 5,
-    borderBottomWidth: 8,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-  },
-  markerOuter: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   bottomSheet: {
     position: 'absolute',
