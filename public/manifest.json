@@ -1,0 +1,17 @@
+{
+  "name": "AutoTrack",
+  "short_name": "AutoTrack",
+  "description": "Suivi GPS de flotte en temps réel",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111528",
+  "theme_color": "#111528",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
