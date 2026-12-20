@@ -284,7 +284,14 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   useEffect(() => {
     if (!webReady) return;
     const payload = sortedFilteredCars
-      .filter((c) => c.position)
+      .filter(
+        (c) =>
+          !!c.position &&
+          typeof c.position.lat === 'number' &&
+          typeof c.position.lng === 'number' &&
+          Number.isFinite(c.position.lat) &&
+          Number.isFinite(c.position.lng),
+      )
       .map((c) => {
         const bgHex = resolveCarHexColor(c.color);
         return {
@@ -302,7 +309,15 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   }, [webReady, sortedFilteredCars, selectedCarId, theme.brand]);
 
   useEffect(() => {
-    if (!webReady || !followCar || !selectedCar?.position) return;
+    if (
+      !webReady ||
+      !followCar ||
+      !selectedCar?.position ||
+      !Number.isFinite(selectedCar.position.lat) ||
+      !Number.isFinite(selectedCar.position.lng)
+    ) {
+      return;
+    }
     postToMap({ type: 'pan', lat: selectedCar.position.lat, lng: selectedCar.position.lng });
   }, [webReady, followCar, selectedCar?.position?.lat, selectedCar?.position?.lng]);
 
@@ -310,7 +325,11 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     setSelectedCarId(car.id);
     setFollowCar(true);
     setDrawerMode(activeCars.length > 0 && !userClosedDrawer ? 'peek' : 'closed');
-    if (car.position) {
+    if (
+      car.position &&
+      Number.isFinite(car.position.lat) &&
+      Number.isFinite(car.position.lng)
+    ) {
       postToMap({ type: 'focus', lat: car.position.lat, lng: car.position.lng, zoom: 15 });
     }
   }
@@ -319,7 +338,14 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     setFollowCar(false);
     setSelectedCarId(null);
     const coords = cars
-      .filter((c) => c.position)
+      .filter(
+        (c) =>
+          !!c.position &&
+          typeof c.position.lat === 'number' &&
+          typeof c.position.lng === 'number' &&
+          Number.isFinite(c.position.lat) &&
+          Number.isFinite(c.position.lng),
+      )
       .map((c) => [c.position!.lat, c.position!.lng]);
     if (coords.length > 0) {
       postToMap({ type: 'fit', coords });

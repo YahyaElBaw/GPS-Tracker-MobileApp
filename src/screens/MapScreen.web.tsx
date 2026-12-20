@@ -33,6 +33,16 @@ const STATUS_RANK: Record<CarStatus, number> = {
   offline: 2,
 };
 
+function hasValidCoords(pos?: CarPosition | null): pos is CarPosition {
+  return (
+    !!pos &&
+    typeof pos.lat === 'number' &&
+    typeof pos.lng === 'number' &&
+    Number.isFinite(pos.lat) &&
+    Number.isFinite(pos.lng)
+  );
+}
+
 function loadLeaflet(): Promise<any> {
   return new Promise((resolve, reject) => {
     const win = window as any;
@@ -73,6 +83,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const socketRef = useRef<Socket | null>(null);
 
   const [cars, setCars] = useState<CarWithLiveState[]>([]);
+  const [mapReady, setMapReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [socketStatus, setSocketStatus] = useState<'connected' | 'connecting' | 'disconnected'>('connecting');
   const [mapType, setMapType] = useState<'hybrid' | 'standard'>('hybrid');
@@ -236,6 +247,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
       }).addTo(map);
       leafletMapRef.current = map;
       tileLayerRef.current = tile;
+      setMapReady(true);
     });
     return () => {
       cancelled = true;
@@ -266,7 +278,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
 
     const currentIds = new Set<string>();
     for (const car of sortedFilteredCars) {
-      if (!car.position) continue;
+      if (!hasValidCoords(car.position)) continue;
       currentIds.add(car.id);
       const isSelected = car.id === selectedCarId;
       const ringColor = isSelected ? theme.brand : getStatusColor(car.status);
@@ -301,10 +313,10 @@ export default function MapScreen({ token, user, onLogout }: Props) {
         delete markersRef.current[id];
       }
     }
-  }, [sortedFilteredCars, selectedCarId, theme.brand]);
+  }, [mapReady, sortedFilteredCars, selectedCarId, theme.brand]);
 
   useEffect(() => {
-    if (!followCar || !selectedCar?.position || !leafletMapRef.current) return;
+    if (!followCar || !hasValidCoords(selectedCar?.position) || !leafletMapRef.current) return;
     leafletMapRef.current.panTo([selectedCar.position.lat, selectedCar.position.lng], {
       animate: true,
     });
@@ -314,7 +326,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     setSelectedCarId(car.id);
     setFollowCar(true);
     setDrawerMode(activeCars.length > 0 && !userClosedDrawer ? 'peek' : 'closed');
-    if (car.position && leafletMapRef.current) {
+    if (hasValidCoords(car.position) && leafletMapRef.current) {
       leafletMapRef.current.setView([car.position.lat, car.position.lng], 15, { animate: true });
     }
   }
@@ -323,7 +335,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     setFollowCar(false);
     setSelectedCarId(null);
     const coords = cars
-      .filter((c) => c.position)
+      .filter((c) => hasValidCoords(c.position))
       .map((c) => [c.position!.lat, c.position!.lng]);
     if (coords.length > 0 && leafletMapRef.current && (window as any).L) {
       const bounds = (window as any).L.latLngBounds(coords);
