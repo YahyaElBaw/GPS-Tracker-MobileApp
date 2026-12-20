@@ -81,6 +81,8 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const tileLayerRef = useRef<any>(null);
   const markersRef = useRef<Record<string, any>>({});
   const socketRef = useRef<Socket | null>(null);
+  const followZoomRef = useRef<number>(15);
+  const isFollowingRef = useRef<boolean>(false);
 
   const [cars, setCars] = useState<CarWithLiveState[]>([]);
   const [mapReady, setMapReady] = useState(false);
@@ -273,6 +275,11 @@ export default function MapScreen({ token, user, onLogout }: Props) {
       }).addTo(map);
       leafletMapRef.current = map;
       tileLayerRef.current = tile;
+      map.on('zoomend', () => {
+        if (isFollowingRef.current) {
+          followZoomRef.current = map.getZoom();
+        }
+      });
       setMapReady(true);
     });
     return () => {
@@ -351,14 +358,16 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   function handleSelectCar(car: CarWithLiveState) {
     setSelectedCarId(car.id);
     setFollowCar(true);
+    isFollowingRef.current = true;
     setDrawerMode(activeCars.length > 0 && !userClosedDrawer ? 'peek' : 'closed');
     if (hasValidCoords(car.position) && leafletMapRef.current) {
-      leafletMapRef.current.setView([car.position.lat, car.position.lng], 15, { animate: true });
+      leafletMapRef.current.setView([car.position.lat, car.position.lng], followZoomRef.current, { animate: true });
     }
   }
 
   function handleStopFollow() {
     setFollowCar(false);
+    isFollowingRef.current = false;
     setSelectedCarId(null);
     const coords = cars
       .filter((c) => hasValidCoords(c.position))

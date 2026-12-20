@@ -52,6 +52,14 @@ const LEAFLET_HTML = `<!DOCTYPE html>
     var map = L.map('map', { center: [34.2, 10.1], zoom: 7, zoomControl: false });
     var tileLayer = L.tileLayer('https://mt0.google.com/vt/lyrs=y&hl=fr&x={x}&y={y}&z={z}', { maxZoom: 20 }).addTo(map);
     var markers = {};
+    var followZoom = 15;
+    var isFollowing = false;
+
+    map.on('zoomend', function() {
+      if (isFollowing) {
+        followZoom = map.getZoom();
+      }
+    });
 
     function setMapType(type) {
       if (tileLayer) map.removeLayer(tileLayer);
@@ -100,9 +108,13 @@ const LEAFLET_HTML = `<!DOCTYPE html>
         var msg = JSON.parse(raw);
         if (msg.type === 'markers') updateMarkers(msg.cars, msg.selectedId);
         else if (msg.type === 'mapType') setMapType(msg.value);
-        else if (msg.type === 'focus') map.setView([msg.lat, msg.lng], msg.zoom || 15, { animate: true });
+        else if (msg.type === 'focus') {
+          isFollowing = true;
+          map.setView([msg.lat, msg.lng], followZoom, { animate: true });
+        }
         else if (msg.type === 'pan') map.panTo([msg.lat, msg.lng], { animate: true });
         else if (msg.type === 'fit' && msg.coords.length > 0) {
+          isFollowing = false;
           map.fitBounds(L.latLngBounds(msg.coords), { padding: [60, 60] });
         }
       } catch (e) {}
