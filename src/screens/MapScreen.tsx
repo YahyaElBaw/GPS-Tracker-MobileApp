@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   PanResponder,
   Pressable,
@@ -136,6 +137,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const [webReady, setWebReady] = useState(false);
   const [cars, setCars] = useState<CarWithLiveState[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [socketStatus, setSocketStatus] = useState<'connected' | 'connecting' | 'disconnected'>('connecting');
   const [mapType, setMapType] = useState<'hybrid' | 'standard'>('hybrid');
   const [selectedCarId, setSelectedCarId] = useState<string | null>(null);
@@ -234,6 +236,33 @@ export default function MapScreen({ token, user, onLogout }: Props) {
       })
       .sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
   }, [cars, search, statusFilter]);
+
+  const refreshCars = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const res = await apiClient.get('/cars');
+      const list: CarWithLiveState[] = res.data || [];
+      setCars(list);
+      if (socketRef.current && !socketRef.current.connected) {
+        socketRef.current.connect();
+      }
+    } catch (err: any) {
+      if (err?.response?.status === 401) {
+        onLogout();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [onLogout]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void refreshCars();
+      }
+    });
+    return () => sub.remove();
+  }, [refreshCars]);
 
   useEffect(() => {
     let mounted = true;
@@ -462,6 +491,17 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               <Text style={styles.updateBtnText}>v{updateInfo.latestVersion}</Text>
             </Pressable>
           )}
+          <Pressable
+            onPress={() => void refreshCars()}
+            disabled={refreshing}
+            style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color={theme.brand} />
+            ) : (
+              <Ionicons name="refresh-outline" size={18} color={theme.textPrimary} />
+            )}
+          </Pressable>
           <Pressable
             onPress={() => setMapType((m) => (m === 'hybrid' ? 'standard' : 'hybrid'))}
             style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
