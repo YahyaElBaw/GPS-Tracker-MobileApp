@@ -98,6 +98,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const [followCar, setFollowCar] = useState(false);
   const [drawerMode, setDrawerMode] = useState<'closed' | 'peek' | 'open'>('closed');
   const [userClosedDrawer, setUserClosedDrawer] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CarStatus>('all');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -310,7 +311,11 @@ export default function MapScreen({ token, user, onLogout }: Props) {
         zoom: 7,
         zoomControl: false,
       });
-      const tile = L.tileLayer('https://mt0.google.com/vt/lyrs=y&hl=fr&x={x}&y={y}&z={z}', {
+      const tileUrl =
+        mapType === 'hybrid'
+          ? 'https://mt0.google.com/vt/lyrs=y&hl=fr&x={x}&y={y}&z={z}'
+          : 'https://mt0.google.com/vt/lyrs=m&hl=fr&x={x}&y={y}&z={z}';
+      const tile = L.tileLayer(tileUrl, {
         maxZoom: 20,
       }).addTo(map);
       leafletMapRef.current = map;
@@ -324,12 +329,14 @@ export default function MapScreen({ token, user, onLogout }: Props) {
     });
     return () => {
       cancelled = true;
+      setMapReady(false);
+      markersRef.current = {};
       if (leafletMapRef.current) {
         leafletMapRef.current.remove();
         leafletMapRef.current = null;
       }
     };
-  }, []);
+  }, [isWide]);
 
   useEffect(() => {
     const map = leafletMapRef.current;
@@ -394,7 +401,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
         leafletMapRef.current?.invalidateSize();
       }, 100);
     }
-  }, [mapReady, width, height]);
+  }, [mapReady, width, height, isWide, desktopSidebarOpen, selectedCarId]);
 
   useEffect(() => {
     if (!followCar || !hasValidCoords(selectedCar?.position) || !leafletMapRef.current) return;
@@ -424,6 +431,297 @@ export default function MapScreen({ token, user, onLogout }: Props) {
       const bounds = (window as any).L.latLngBounds(coords);
       leafletMapRef.current.fitBounds(bounds, { padding: [60, 60] });
     }
+  }
+
+  if (isWide) {
+    return (
+      <View style={[styles.container, { backgroundColor: theme.bgApp }]}>
+        {/* Desktop Control-Room Top Bar */}
+        <View
+          style={[
+            styles.desktopTopBar,
+            { backgroundColor: theme.bgPanel, borderBottomColor: theme.border },
+          ]}
+        >
+          <View style={styles.topLeft}>
+            <View
+              style={[
+                styles.liveDot,
+                {
+                  backgroundColor:
+                    socketStatus === 'connected'
+                      ? theme.moving
+                      : socketStatus === 'connecting'
+                        ? theme.idle
+                        : theme.danger,
+                },
+              ]}
+            />
+            <View>
+              <Text style={[styles.brandText, { color: theme.textPrimary }]}>AutoTrack</Text>
+              <Text style={[styles.subText, { color: theme.textSecondary }]}>
+                {metrics.moving} en route · {user.fullName}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.topActions}>
+            {updateInfo?.hasUpdate && (
+              <Pressable
+                onPress={() => triggerAppUpdate(updateInfo)}
+                style={[styles.updateBtn, { backgroundColor: theme.brand }]}
+              >
+                <Ionicons name="cloud-download-outline" size={14} color="#FFFFFF" />
+                <Text style={styles.updateBtnText}>v{updateInfo.latestVersion}</Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => setDesktopSidebarOpen((v) => !v)}
+              style={[
+                styles.iconBtn,
+                {
+                  backgroundColor: desktopSidebarOpen ? `${theme.brand}22` : theme.bgRaised,
+                  borderColor: desktopSidebarOpen ? theme.brand : theme.border,
+                },
+              ]}
+            >
+              <Ionicons name="list-outline" size={18} color={desktopSidebarOpen ? theme.brand : theme.textPrimary} />
+            </Pressable>
+            <Pressable
+              onPress={() => void refreshCars()}
+              disabled={refreshing}
+              style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+            >
+              {refreshing ? (
+                <ActivityIndicator size="small" color={theme.brand} />
+              ) : (
+                <Ionicons name="refresh-outline" size={18} color={theme.textPrimary} />
+              )}
+            </Pressable>
+            <Pressable
+              onPress={handleStopFollow}
+              style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+            >
+              <Ionicons name="scan-outline" size={18} color={theme.brand} />
+            </Pressable>
+            <Pressable
+              onPress={() => setMapType((m) => (m === 'hybrid' ? 'standard' : 'hybrid'))}
+              style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+            >
+              <Ionicons
+                name={mapType === 'hybrid' ? 'layers' : 'globe-outline'}
+                size={18}
+                color={theme.textPrimary}
+              />
+            </Pressable>
+            <Pressable
+              onPress={onLogout}
+              style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+            >
+              <Ionicons name="log-out-outline" size={18} color={theme.danger} />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Desktop Control-Room Body */}
+        <View style={styles.desktopBody}>
+          {desktopSidebarOpen && (
+            <View
+              style={[
+                styles.desktopSidebar,
+                { backgroundColor: theme.bgPanel, borderRightColor: theme.border },
+              ]}
+            >
+              <View style={styles.drawerSummary}>
+                <Text style={[styles.carTitle, { color: theme.textPrimary }]}>
+                  Flotte ({sortedFilteredCars.length})
+                </Text>
+                <Text style={[styles.subText, { color: theme.textSecondary }]}>
+                  {metrics.moving} en route · {metrics.idle} à l'arrêt
+                </Text>
+              </View>
+
+              <View style={[styles.searchBox, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}>
+                <Ionicons name="search" size={16} color={theme.textSecondary} />
+                <TextInput
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Rechercher plaque, marque, modèle…"
+                  placeholderTextColor={theme.textSecondary}
+                  style={[styles.searchInput, { color: theme.textPrimary }]}
+                />
+              </View>
+
+              <View style={styles.filterRow}>
+                {(
+                  [
+                    { key: 'all', label: `Tous (${metrics.total})` },
+                    { key: 'moving', label: `En route (${metrics.moving})` },
+                    { key: 'idle', label: `Arrêt (${metrics.idle})` },
+                    { key: 'offline', label: `Hors (${metrics.offline})` },
+                  ] as const
+                ).map((t) => (
+                  <Pressable
+                    key={t.key}
+                    onPress={() => setStatusFilter(t.key)}
+                    style={[
+                      styles.filterPill,
+                      {
+                        backgroundColor: statusFilter === t.key ? theme.brand : theme.bgRaised,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '600',
+                        color: statusFilter === t.key ? '#FFFFFF' : theme.textSecondary,
+                      }}
+                    >
+                      {t.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <FlatList
+                data={sortedFilteredCars}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={{ gap: 8, paddingTop: 4, paddingBottom: 12 }}
+                renderItem={({ item }) => (
+                  <Pressable
+                    onPress={() => handleSelectCar(item)}
+                    style={[
+                      styles.listItem,
+                      {
+                        backgroundColor: item.id === selectedCarId ? `${theme.brand}18` : theme.bgRaised,
+                        borderColor: item.id === selectedCarId ? theme.brand : theme.border,
+                      },
+                    ]}
+                  >
+                    <View style={styles.listLeft}>
+                      <BrandBubble
+                        brand={item.brand}
+                        color={item.color}
+                        size={40}
+                        active={item.status === 'moving'}
+                        selected={item.id === selectedCarId}
+                      />
+                      <View>
+                        <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>
+                          {item.brand} {item.model}
+                        </Text>
+                        <Text style={[styles.subText, { color: theme.textSecondary }]}>
+                          {item.plate}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.speedText, { color: theme.textPrimary }]}>
+                      {item.position ? `${Math.round(item.position.speed)} km/h` : '0 km/h'}
+                    </Text>
+                  </Pressable>
+                )}
+              />
+            </View>
+          )}
+
+          {/* Center Map */}
+          <View style={styles.desktopMapWrap}>
+            <div
+              ref={mapContainerRef}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 0 }}
+            />
+            {loading && (
+              <View style={[styles.loadingPill, { top: 16, backgroundColor: theme.bgPanel }]}>
+                <ActivityIndicator size="small" color={theme.brand} />
+                <Text style={[styles.subText, { color: theme.textPrimary }]}>Chargement flotte…</Text>
+              </View>
+            )}
+          </View>
+
+          {/* Right Detail Drawer */}
+          {selectedCar && (
+            <View
+              style={[
+                styles.desktopDetailDrawer,
+                { backgroundColor: theme.bgPanel, borderLeftColor: theme.border },
+              ]}
+            >
+              <View style={styles.sheetHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                  <BrandBubble
+                    brand={selectedCar.brand}
+                    color={selectedCar.color}
+                    size={46}
+                    active={selectedCar.status === 'moving'}
+                    selected
+                  />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.plateRow}>
+                      <View style={styles.plateBadge}>
+                        <Text style={styles.plateText}>{selectedCar.plate}</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.statusPill,
+                          { backgroundColor: `${getStatusColor(selectedCar.status)}22` },
+                        ]}
+                      >
+                        <Text style={[styles.statusText, { color: getStatusColor(selectedCar.status) }]}>
+                          {getStatusLabel(selectedCar.status)}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.carTitle, { color: theme.textPrimary }]}>
+                      {selectedCar.brand} {selectedCar.model}
+                    </Text>
+                  </View>
+                </View>
+
+                <Pressable
+                  onPress={handleStopFollow}
+                  style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+                >
+                  <Ionicons name="close" size={18} color={theme.danger} />
+                </Pressable>
+              </View>
+
+              <View style={styles.statsRow}>
+                <View style={[styles.statBox, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}>
+                  <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Vitesse</Text>
+                  <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                    {selectedCar.position ? Math.round(selectedCar.position.speed) : 0} km/h
+                  </Text>
+                </View>
+                <View style={[styles.statBox, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}>
+                  <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Contact</Text>
+                  <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                    {selectedCar.position?.ignition ? 'Allumé' : 'Éteint'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.statBox, { flex: 0, backgroundColor: theme.bgRaised, borderColor: theme.border }]}>
+                <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Fournisseur</Text>
+                <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                  {selectedCar.gpsProvider || '—'}
+                </Text>
+              </View>
+
+              {hasValidCoords(selectedCar.position) && (
+                <View style={[styles.statBox, { flex: 0, backgroundColor: theme.bgRaised, borderColor: theme.border }]}>
+                  <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Coordonnées GPS</Text>
+                  <Text style={[styles.statVal, { fontSize: 12, color: theme.textPrimary }]}>
+                    {selectedCar.position.lat.toFixed(6)}, {selectedCar.position.lng.toFixed(6)}
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
+        </View>
+      </View>
+    );
   }
 
   return (
@@ -837,6 +1135,35 @@ export default function MapScreen({ token, user, onLogout }: Props) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  desktopTopBar: {
+    height: 56,
+    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  desktopBody: {
+    flex: 1,
+    flexDirection: 'row',
+    minHeight: 0,
+  },
+  desktopSidebar: {
+    width: 340,
+    borderRightWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  desktopMapWrap: {
+    flex: 1,
+    position: 'relative',
+  },
+  desktopDetailDrawer: {
+    width: 320,
+    borderLeftWidth: 1,
+    padding: 16,
+    gap: 12,
+  },
   topBar: {
     position: 'absolute',
     zIndex: 10,
