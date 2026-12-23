@@ -442,12 +442,12 @@ export default function MapScreen({ token, user, onLogout }: Props) {
             backgroundColor: theme.bgPanel,
             borderColor: theme.border,
           },
-          isWide && {
-            left: undefined,
-            right: undefined,
-            alignSelf: 'center',
-            width: Math.min(width - 32, 720),
-          },
+          isWide
+            ? {
+                left: Math.max(16, Math.round((width - 720) / 2)),
+                width: Math.min(width - 32, 720),
+              }
+            : { left: 12, right: 12 },
         ]}
       >
         <View style={styles.topLeft}>
@@ -535,14 +535,15 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               backgroundColor: theme.bgPanel,
               borderColor: theme.border,
             },
-            isWide && {
-              left: undefined,
-              right: 16,
-              bottom: 16,
-              width: 360,
-              borderRadius: 20,
-              borderWidth: 1,
-            },
+            isWide
+              ? {
+                  left: Math.max(16, width - 376),
+                  bottom: 16,
+                  width: 360,
+                  borderRadius: 20,
+                  borderWidth: 1,
+                }
+              : { left: 0, right: 0 },
           ]}
         >
           <View style={styles.sheetHeader}>
@@ -649,10 +650,10 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               backgroundColor: theme.bgPanel,
               borderColor: theme.border,
             },
+            !isWide && { left: 0, right: 0 },
             isWide &&
               drawerMode === 'open' && {
                 left: 16,
-                right: undefined,
                 top: insets.top + 74,
                 bottom: 16,
                 width: 360,
@@ -662,10 +663,8 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               },
             isWide &&
               drawerMode === 'peek' && {
-                left: undefined,
-                right: undefined,
+                left: Math.max(16, Math.round((width - 560) / 2)),
                 bottom: 16,
-                alignSelf: 'center',
                 width: Math.min(width - 32, 560),
                 borderRadius: 20,
                 borderWidth: 1,
@@ -840,8 +839,6 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   topBar: {
     position: 'absolute',
-    left: 12,
-    right: 12,
     zIndex: 10,
     borderRadius: 16,
     borderWidth: 1,
@@ -891,8 +888,6 @@ const styles = StyleSheet.create({
   },
   bottomSheet: {
     position: 'absolute',
-    left: 0,
-    right: 0,
     bottom: 0,
     zIndex: 20,
     borderTopLeftRadius: 20,
