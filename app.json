@@ -2,8 +2,8 @@
   "expo": {
     "name": "AutoTrack",
     "slug": "autotrack-mobile",
-    "version": "1.1.4",
-    "orientation": "portrait",
+    "version": "1.1.5",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.autotrack.mobile",
-      "versionCode": 14,
+      "versionCode": 15,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#111528"

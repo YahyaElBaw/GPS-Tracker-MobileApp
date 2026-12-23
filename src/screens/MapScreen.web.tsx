@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   useColorScheme,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { io, Socket } from 'socket.io-client';
@@ -76,6 +77,9 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const scheme = useColorScheme();
   const theme = getTheme(scheme);
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const isWide = width >= 768;
+  const isLandscape = width > height;
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const leafletMapRef = useRef<any>(null);
   const tileLayerRef = useRef<any>(null);
@@ -385,6 +389,14 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   }, [mapReady, sortedFilteredCars, selectedCarId, theme.brand]);
 
   useEffect(() => {
+    if (mapReady && leafletMapRef.current) {
+      setTimeout(() => {
+        leafletMapRef.current?.invalidateSize();
+      }, 100);
+    }
+  }, [mapReady, width, height]);
+
+  useEffect(() => {
     if (!followCar || !hasValidCoords(selectedCar?.position) || !leafletMapRef.current) return;
     leafletMapRef.current.panTo([selectedCar.position.lat, selectedCar.position.lng], {
       animate: true,
@@ -429,6 +441,12 @@ export default function MapScreen({ token, user, onLogout }: Props) {
             top: insets.top + 8,
             backgroundColor: theme.bgPanel,
             borderColor: theme.border,
+          },
+          isWide && {
+            left: undefined,
+            right: undefined,
+            alignSelf: 'center',
+            width: Math.min(width - 32, 720),
           },
         ]}
       >
@@ -516,6 +534,14 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               paddingBottom: insets.bottom + 14,
               backgroundColor: theme.bgPanel,
               borderColor: theme.border,
+            },
+            isWide && {
+              left: undefined,
+              right: 16,
+              bottom: 16,
+              width: 360,
+              borderRadius: 20,
+              borderWidth: 1,
             },
           ]}
         >
@@ -618,11 +644,32 @@ export default function MapScreen({ token, user, onLogout }: Props) {
           style={[
             styles.bottomSheet,
             {
-              maxHeight: drawerMode === 'open' ? '74%' : undefined,
+              maxHeight: drawerMode === 'open' ? (isLandscape ? '82%' : '74%') : undefined,
               paddingBottom: insets.bottom + 10,
               backgroundColor: theme.bgPanel,
               borderColor: theme.border,
             },
+            isWide &&
+              drawerMode === 'open' && {
+                left: 16,
+                right: undefined,
+                top: insets.top + 74,
+                bottom: 16,
+                width: 360,
+                maxHeight: undefined,
+                borderRadius: 20,
+                borderWidth: 1,
+              },
+            isWide &&
+              drawerMode === 'peek' && {
+                left: undefined,
+                right: undefined,
+                bottom: 16,
+                alignSelf: 'center',
+                width: Math.min(width - 32, 560),
+                borderRadius: 20,
+                borderWidth: 1,
+              },
           ]}
         >
           <View {...panResponder.panHandlers} style={styles.drawerHandleRow}>

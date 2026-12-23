@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -75,6 +76,11 @@ export default function LoginScreen({ onSuccess }: Props) {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={[styles.container, { backgroundColor: theme.bgApp }]}
     >
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
       <View style={[styles.card, { backgroundColor: theme.bgPanel, borderColor: theme.border }]}>
         <View style={styles.header}>
           <Image source={require('../../assets/icon.png')} style={styles.logo} />
@@ -164,6 +170,7 @@ export default function LoginScreen({ onSuccess }: Props) {
           )}
         </Pressable>
       </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -171,10 +178,16 @@ export default function LoginScreen({ onSuccess }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: 20,
   },
   card: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
     borderRadius: 18,
     borderWidth: 1,
     padding: 24,
