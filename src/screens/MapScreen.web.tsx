@@ -476,6 +476,12 @@ export default function MapScreen({ token, user, onLogout }: Props) {
             )}
           </Pressable>
           <Pressable
+            onPress={handleStopFollow}
+            style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+          >
+            <Ionicons name="scan-outline" size={18} color={theme.brand} />
+          </Pressable>
+          <Pressable
             onPress={() => setMapType((m) => (m === 'hybrid' ? 'standard' : 'hybrid'))}
             style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
           >
