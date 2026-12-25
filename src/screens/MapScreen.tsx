@@ -200,8 +200,6 @@ const LEAFLET_HTML = `<!DOCTYPE html>
     function startAlert(sound, ttsUrl) {
       stopAlert();
       playAlert(sound, ttsUrl);
-      alarmInt = setInterval(function() { playAlert(sound, null); }, 2500);
-      alarmTout = setTimeout(function() { stopAlert(); }, 10000);
     }
 
     document.addEventListener('message', function(e) { handleMsg(e.data); });

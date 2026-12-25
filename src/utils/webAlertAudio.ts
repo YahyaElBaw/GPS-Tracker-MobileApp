@@ -112,13 +112,7 @@ export function stopWebAlertAlarm(): void {
   }
 }
 
-export function startWebAlertAlarm(sound: AlertSoundId, ttsUrl?: string, durationMs = 10000): void {
+export function startWebAlertAlarm(sound: AlertSoundId, ttsUrl?: string, _durationMs = 10000): void {
   stopWebAlertAlarm();
   void playWebAlert(sound, ttsUrl);
-  alarmInterval = setInterval(() => {
-    void playWebAlert(sound, undefined);
-  }, 2500);
-  alarmTimeout = setTimeout(() => {
-    stopWebAlertAlarm();
-  }, durationMs);
 }
