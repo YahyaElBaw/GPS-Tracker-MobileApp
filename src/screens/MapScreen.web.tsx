@@ -20,6 +20,15 @@ import BrandBubble from '../components/BrandBubble';
 import { getStatusColor, getStatusLabel, getTheme } from '../theme';
 import { CarPosition, CarStatus, CarWithLiveState, User } from '../types';
 import { resolveCarHexColor } from '../utils/carBrands';
+import {
+  ALERT_SOUNDS,
+  AlertSoundId,
+  buildTtsUrl,
+  CarAlertConfig,
+  loadAllCarAlerts,
+  saveAllCarAlerts,
+} from '../utils/alertSettings';
+import { playWebAlert, startWebAlertAlarm, stopWebAlertAlarm } from '../utils/webAlertAudio';
 import { checkMobileUpdate, triggerAppUpdate, UpdateInfo } from '../utils/updater';
 
 interface Props {
@@ -102,6 +111,46 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CarStatus>('all');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [carAlerts, setCarAlerts] = useState<Record<string, CarAlertConfig>>({});
+  const carAlertsRef = useRef(carAlerts);
+  carAlertsRef.current = carAlerts;
+  const [onlineAlerts, setOnlineAlerts] = useState<
+    Array<{ id: string; carId: string; plate: string; brand: string; model: string; time: string }>
+  >([]);
+
+  useEffect(() => {
+    loadAllCarAlerts().then((loaded) => setCarAlerts(loaded));
+  }, []);
+
+  function getAlertCfg(carId: string): CarAlertConfig {
+    return carAlerts[carId] || { enabled: false, sound: 'chime' };
+  }
+
+  function toggleCarAlert(car: CarWithLiveState) {
+    const prev = getAlertCfg(car.id);
+    const nextEnabled = !prev.enabled;
+    const next = { ...carAlerts, [car.id]: { ...prev, enabled: nextEnabled } };
+    setCarAlerts(next);
+    void saveAllCarAlerts(next);
+    if (nextEnabled) {
+      void playWebAlert(prev.sound, buildTtsUrl(car));
+    }
+  }
+
+  function cycleCarAlertSound(car: CarWithLiveState) {
+    const prev = getAlertCfg(car.id);
+    const idx = ALERT_SOUNDS.findIndex((s) => s.id === prev.sound);
+    const nextSound = ALERT_SOUNDS[(idx + 1) % ALERT_SOUNDS.length].id;
+    const next = { ...carAlerts, [car.id]: { ...prev, sound: nextSound } };
+    setCarAlerts(next);
+    void saveAllCarAlerts(next);
+    void playWebAlert(nextSound, buildTtsUrl(car));
+  }
+
+  function dismissOnlineAlert(alertId: string) {
+    setOnlineAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    stopWebAlertAlarm();
+  }
 
   const activeCars = useMemo(() => cars.filter((c) => c.status === 'moving'), [cars]);
   const selectedCar = useMemo(
@@ -278,11 +327,32 @@ export default function MapScreen({ token, user, onLogout }: Props) {
         (payload: { carId: string; position: CarPosition; status: CarStatus }) => {
           if (!payload?.carId || !payload?.position) return;
           setCars((prev) =>
-            prev.map((c) =>
-              c.id === payload.carId
-                ? { ...c, position: payload.position, status: payload.status }
-                : c,
-            ),
+            prev.map((c) => {
+              if (c.id !== payload.carId) return c;
+              const prevStatus = c.status;
+              const becameOnline = prevStatus === 'offline' && payload.status !== 'offline';
+              const startedMoving = prevStatus !== 'moving' && payload.status === 'moving';
+              const cfg = carAlertsRef.current[c.id];
+              if (cfg?.enabled && (becameOnline || startedMoving)) {
+                startWebAlertAlarm(cfg.sound, buildTtsUrl(c), 10000);
+                setOnlineAlerts((alerts) => [
+                  {
+                    id: `${c.id}-${Date.now()}`,
+                    carId: c.id,
+                    plate: c.plate,
+                    brand: c.brand,
+                    model: c.model,
+                    time: new Date().toLocaleTimeString('fr-FR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    }),
+                  },
+                  ...alerts.filter((a) => a.carId !== c.id),
+                ]);
+              }
+              return { ...c, position: payload.position, status: payload.status };
+            }),
           );
         },
       );
@@ -717,9 +787,77 @@ export default function MapScreen({ token, user, onLogout }: Props) {
                   </Text>
                 </View>
               )}
+
+              {/* Per-Car Alert Control */}
+              <View style={[styles.statBox, { flex: 0, gap: 8, backgroundColor: theme.bgRaised, borderColor: theme.border }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Alerte sonore</Text>
+                  <Pressable
+                    onPress={() => toggleCarAlert(selectedCar)}
+                    style={[
+                      styles.filterPill,
+                      {
+                        backgroundColor: getAlertCfg(selectedCar.id).enabled ? `${theme.moving}22` : theme.bgPanel,
+                        borderColor: getAlertCfg(selectedCar.id).enabled ? theme.moving : theme.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: getAlertCfg(selectedCar.id).enabled ? theme.moving : theme.textSecondary }}>
+                      {getAlertCfg(selectedCar.id).enabled ? 'Activée' : 'Désactivée'}
+                    </Text>
+                  </Pressable>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <Pressable
+                    onPress={() => cycleCarAlertSound(selectedCar)}
+                    style={[styles.filterPill, { flex: 1, backgroundColor: theme.bgPanel, borderColor: theme.border }]}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '600', color: theme.textPrimary }}>
+                      Son: {ALERT_SOUNDS.find((s) => s.id === getAlertCfg(selectedCar.id).sound)?.label || 'Carillon'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void playWebAlert(getAlertCfg(selectedCar.id).sound, buildTtsUrl(selectedCar))}
+                    style={[styles.filterPill, { backgroundColor: theme.brand, borderColor: theme.brand }]}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>Tester</Text>
+                  </Pressable>
+                </View>
+              </View>
             </View>
           )}
         </View>
+
+        {/* Persistent Online Alert Toasts (Desktop) */}
+        {onlineAlerts.length > 0 && (
+          <View style={[styles.toastStack, { top: 68, right: 16 }]}>
+            {onlineAlerts.map((a) => (
+              <View key={a.id} style={[styles.toastCard, { backgroundColor: theme.bgPanel, borderColor: theme.moving }]}>
+                <Pressable
+                  onPress={() => {
+                    const found = cars.find((c) => c.id === a.carId);
+                    if (found) handleSelectCar(found);
+                  }}
+                  style={{ flex: 1 }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: theme.moving }}>
+                    Véhicule en ligne · {a.time}
+                  </Text>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                    {a.brand} {a.model}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: theme.textSecondary }}>{a.plate}</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => dismissOnlineAlert(a.id)}
+                  style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+                >
+                  <Ionicons name="close" size={16} color={theme.textSecondary} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
     );
   }
@@ -903,6 +1041,75 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               </Text>
             </View>
           </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Pressable
+              onPress={() => toggleCarAlert(selectedCar)}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: getAlertCfg(selectedCar.id).enabled ? `${theme.moving}22` : theme.bgRaised,
+                  borderColor: getAlertCfg(selectedCar.id).enabled ? theme.moving : theme.border,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: getAlertCfg(selectedCar.id).enabled ? theme.moving : theme.textSecondary }}>
+                Alerte: {getAlertCfg(selectedCar.id).enabled ? 'ON' : 'OFF'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => cycleCarAlertSound(selectedCar)}
+              style={[styles.filterPill, { flex: 1, backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '600', color: theme.textPrimary }} numberOfLines={1}>
+                {ALERT_SOUNDS.find((s) => s.id === getAlertCfg(selectedCar.id).sound)?.label || 'Carillon'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void playWebAlert(getAlertCfg(selectedCar.id).sound, buildTtsUrl(selectedCar))}
+              style={[styles.filterPill, { backgroundColor: theme.brand, borderColor: theme.brand }]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>Tester</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {/* Persistent Online Alert Toasts (Mobile / Landscape) */}
+      {onlineAlerts.length > 0 && (
+        <View
+          style={[
+            styles.toastStack,
+            isLandscape
+              ? { top: insets.top + 68, right: 12 }
+              : { top: insets.top + 68, left: 12, right: 12, width: undefined },
+          ]}
+        >
+          {onlineAlerts.map((a) => (
+            <View key={a.id} style={[styles.toastCard, { backgroundColor: theme.bgPanel, borderColor: theme.moving }]}>
+              <Pressable
+                onPress={() => {
+                  const found = cars.find((c) => c.id === a.carId);
+                  if (found) handleSelectCar(found);
+                }}
+                style={{ flex: 1 }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.moving }}>
+                  Véhicule en ligne · {a.time}
+                </Text>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                  {a.brand} {a.model}
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>{a.plate}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => dismissOnlineAlert(a.id)}
+                style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+              >
+                <Ionicons name="close" size={16} color={theme.textSecondary} />
+              </Pressable>
+            </View>
+          ))}
         </View>
       )}
 
@@ -1329,5 +1536,19 @@ const styles = StyleSheet.create({
   bubbleSpeed: {
     fontSize: 10,
     fontWeight: '700',
+  },
+  toastStack: {
+    position: 'absolute',
+    zIndex: 999,
+    width: 300,
+    gap: 8,
+  },
+  toastCard: {
+    borderRadius: 14,
+    borderWidth: 1.5,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
 });

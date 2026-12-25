@@ -23,6 +23,13 @@ import BrandBubble from '../components/BrandBubble';
 import { getStatusColor, getStatusLabel, getTheme } from '../theme';
 import { CarPosition, CarStatus, CarWithLiveState, User } from '../types';
 import { resolveCarHexColor } from '../utils/carBrands';
+import {
+  ALERT_SOUNDS,
+  buildTtsUrl,
+  CarAlertConfig,
+  loadAllCarAlerts,
+  saveAllCarAlerts,
+} from '../utils/alertSettings';
 import { checkMobileUpdate, triggerAppUpdate, UpdateInfo } from '../utils/updater';
 
 interface Props {
@@ -119,7 +126,82 @@ const LEAFLET_HTML = `<!DOCTYPE html>
           isFollowing = false;
           map.fitBounds(L.latLngBounds(msg.coords), { padding: [60, 60] });
         }
+        else if (msg.type === 'playAlert') { playAlert(msg.sound, msg.ttsUrl); }
+        else if (msg.type === 'startAlert') { startAlert(msg.sound, msg.ttsUrl); }
+        else if (msg.type === 'stopAlert') { stopAlert(); }
       } catch (e) {}
+    }
+
+    var alertCtx = null;
+    var activeTts = null;
+    var alarmInt = null;
+    var alarmTout = null;
+
+    function playTone(freq, off, dur, type, peak, endFreq) {
+      if (!alertCtx) {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        alertCtx = new Ctx();
+      }
+      if (alertCtx.state === 'suspended') alertCtx.resume();
+      var now = alertCtx.currentTime + off;
+      var osc = alertCtx.createOscillator();
+      var g = alertCtx.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(peak || 0.34, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(g);
+      g.connect(alertCtx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+
+    function playAlert(sound, ttsUrl) {
+      try {
+        if (sound === 'radar') {
+          playTone(1180, 0, 0.12, 'sine', 0.32);
+          playTone(1180, 0.18, 0.12, 'sine', 0.32);
+          playTone(1480, 0.36, 0.22, 'sine', 0.36);
+        } else if (sound === 'bell') {
+          playTone(880, 0, 0.35, 'triangle', 0.36);
+          playTone(1320, 0.06, 0.35, 'sine', 0.24);
+        } else if (sound === 'siren') {
+          playTone(740, 0, 0.18, 'square', 0.18, 980);
+          playTone(740, 0.24, 0.18, 'square', 0.18, 980);
+        } else if (sound === 'engine') {
+          playTone(140, 0, 0.28, 'sawtooth', 0.16, 320);
+          playTone(523.25, 0.26, 0.22, 'triangle', 0.28);
+        } else {
+          playTone(523.25, 0, 0.18, 'sine', 0.32);
+          playTone(783.99, 0.15, 0.28, 'sine', 0.36);
+        }
+      } catch (e) {}
+      if (ttsUrl) {
+        setTimeout(function() {
+          try {
+            if (activeTts) { activeTts.pause(); activeTts.currentTime = 0; }
+            activeTts = new Audio(ttsUrl);
+            activeTts.volume = 1;
+            activeTts.play().catch(function() {});
+          } catch (e) {}
+        }, 650);
+      }
+    }
+
+    function stopAlert() {
+      if (alarmInt) { clearInterval(alarmInt); alarmInt = null; }
+      if (alarmTout) { clearTimeout(alarmTout); alarmTout = null; }
+      if (activeTts) { try { activeTts.pause(); activeTts.currentTime = 0; } catch (e) {} activeTts = null; }
+    }
+
+    function startAlert(sound, ttsUrl) {
+      stopAlert();
+      playAlert(sound, ttsUrl);
+      alarmInt = setInterval(function() { playAlert(sound, null); }, 2500);
+      alarmTout = setTimeout(function() { stopAlert(); }, 10000);
     }
 
     document.addEventListener('message', function(e) { handleMsg(e.data); });
@@ -151,6 +233,46 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CarStatus>('all');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [carAlerts, setCarAlerts] = useState<Record<string, CarAlertConfig>>({});
+  const carAlertsRef = useRef(carAlerts);
+  carAlertsRef.current = carAlerts;
+  const [onlineAlerts, setOnlineAlerts] = useState<
+    Array<{ id: string; carId: string; plate: string; brand: string; model: string; time: string }>
+  >([]);
+
+  useEffect(() => {
+    loadAllCarAlerts().then((loaded) => setCarAlerts(loaded));
+  }, []);
+
+  function getAlertCfg(carId: string): CarAlertConfig {
+    return carAlerts[carId] || { enabled: false, sound: 'chime' };
+  }
+
+  function toggleCarAlert(car: CarWithLiveState) {
+    const prev = getAlertCfg(car.id);
+    const nextEnabled = !prev.enabled;
+    const next = { ...carAlerts, [car.id]: { ...prev, enabled: nextEnabled } };
+    setCarAlerts(next);
+    void saveAllCarAlerts(next);
+    if (nextEnabled) {
+      postToMap({ type: 'playAlert', sound: prev.sound, ttsUrl: buildTtsUrl(car) });
+    }
+  }
+
+  function cycleCarAlertSound(car: CarWithLiveState) {
+    const prev = getAlertCfg(car.id);
+    const idx = ALERT_SOUNDS.findIndex((s) => s.id === prev.sound);
+    const nextSound = ALERT_SOUNDS[(idx + 1) % ALERT_SOUNDS.length].id;
+    const next = { ...carAlerts, [car.id]: { ...prev, sound: nextSound } };
+    setCarAlerts(next);
+    void saveAllCarAlerts(next);
+    postToMap({ type: 'playAlert', sound: nextSound, ttsUrl: buildTtsUrl(car) });
+  }
+
+  function dismissOnlineAlert(alertId: string) {
+    setOnlineAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    postToMap({ type: 'stopAlert' });
+  }
 
   const activeCars = useMemo(() => cars.filter((c) => c.status === 'moving'), [cars]);
   const selectedCar = useMemo(
@@ -323,11 +445,32 @@ export default function MapScreen({ token, user, onLogout }: Props) {
         (payload: { carId: string; position: CarPosition; status: CarStatus }) => {
           if (!payload?.carId || !payload?.position) return;
           setCars((prev) =>
-            prev.map((c) =>
-              c.id === payload.carId
-                ? { ...c, position: payload.position, status: payload.status }
-                : c,
-            ),
+            prev.map((c) => {
+              if (c.id !== payload.carId) return c;
+              const prevStatus = c.status;
+              const becameOnline = prevStatus === 'offline' && payload.status !== 'offline';
+              const startedMoving = prevStatus !== 'moving' && payload.status === 'moving';
+              const cfg = carAlertsRef.current[c.id];
+              if (cfg?.enabled && (becameOnline || startedMoving)) {
+                postToMap({ type: 'startAlert', sound: cfg.sound, ttsUrl: buildTtsUrl(c) });
+                setOnlineAlerts((alerts) => [
+                  {
+                    id: `${c.id}-${Date.now()}`,
+                    carId: c.id,
+                    plate: c.plate,
+                    brand: c.brand,
+                    model: c.model,
+                    time: new Date().toLocaleTimeString('fr-FR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    }),
+                  },
+                  ...alerts.filter((a) => a.carId !== c.id),
+                ]);
+              }
+              return { ...c, position: payload.position, status: payload.status };
+            }),
           );
         },
       );
@@ -624,6 +767,75 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               </Text>
             </View>
           </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Pressable
+              onPress={() => toggleCarAlert(selectedCar)}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: getAlertCfg(selectedCar.id).enabled ? `${theme.moving}22` : theme.bgRaised,
+                  borderColor: getAlertCfg(selectedCar.id).enabled ? theme.moving : theme.border,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: getAlertCfg(selectedCar.id).enabled ? theme.moving : theme.textSecondary }}>
+                Alerte: {getAlertCfg(selectedCar.id).enabled ? 'ON' : 'OFF'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => cycleCarAlertSound(selectedCar)}
+              style={[styles.filterPill, { flex: 1, backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '600', color: theme.textPrimary }} numberOfLines={1}>
+                {ALERT_SOUNDS.find((s) => s.id === getAlertCfg(selectedCar.id).sound)?.label || 'Carillon'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => postToMap({ type: 'playAlert', sound: getAlertCfg(selectedCar.id).sound, ttsUrl: buildTtsUrl(selectedCar) })}
+              style={[styles.filterPill, { backgroundColor: theme.brand, borderColor: theme.brand }]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>Tester</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {/* Persistent Online Alert Toasts */}
+      {onlineAlerts.length > 0 && (
+        <View
+          style={[
+            styles.toastStack,
+            isLandscape || isWide
+              ? { top: insets.top + 68, right: 12 }
+              : { top: insets.top + 68, left: 12, right: 12, width: undefined },
+          ]}
+        >
+          {onlineAlerts.map((a) => (
+            <View key={a.id} style={[styles.toastCard, { backgroundColor: theme.bgPanel, borderColor: theme.moving }]}>
+              <Pressable
+                onPress={() => {
+                  const found = cars.find((c) => c.id === a.carId);
+                  if (found) handleSelectCar(found);
+                }}
+                style={{ flex: 1 }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.moving }}>
+                  Véhicule en ligne · {a.time}
+                </Text>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                  {a.brand} {a.model}
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>{a.plate}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => dismissOnlineAlert(a.id)}
+                style={[styles.iconBtn, { backgroundColor: theme.bgRaised, borderColor: theme.border }]}
+              >
+                <Ionicons name="close" size={16} color={theme.textSecondary} />
+              </Pressable>
+            </View>
+          ))}
         </View>
       )}
 
@@ -1017,5 +1229,19 @@ const styles = StyleSheet.create({
   bubbleSpeed: {
     fontSize: 10,
     fontWeight: '700',
+  },
+  toastStack: {
+    position: 'absolute',
+    zIndex: 999,
+    width: 300,
+    gap: 8,
+  },
+  toastCard: {
+    borderRadius: 14,
+    borderWidth: 1.5,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
 });
