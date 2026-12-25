@@ -114,6 +114,7 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const [carAlerts, setCarAlerts] = useState<Record<string, CarAlertConfig>>({});
   const carAlertsRef = useRef(carAlerts);
   carAlertsRef.current = carAlerts;
+  const lastAlertAtRef = useRef<Record<string, number>>({});
   const [onlineAlerts, setOnlineAlerts] = useState<
     Array<{ id: string; carId: string; plate: string; brand: string; model: string; time: string }>
   >([]);
@@ -332,8 +333,15 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               const prevStatus = c.status;
               const becameOnline = prevStatus === 'offline' && payload.status !== 'offline';
               const startedMoving = prevStatus !== 'moving' && payload.status === 'moving';
+              const lastAlert = lastAlertAtRef.current[c.id] || 0;
+              const movingFirstAlert = payload.status === 'moving' && lastAlert === 0;
               const cfg = carAlertsRef.current[c.id];
-              if (cfg?.enabled && (becameOnline || startedMoving)) {
+              if (
+                cfg?.enabled &&
+                (becameOnline || startedMoving || movingFirstAlert) &&
+                Date.now() - lastAlert >= 60_000
+              ) {
+                lastAlertAtRef.current[c.id] = Date.now();
                 startWebAlertAlarm(cfg.sound, buildTtsUrl(c), 10000);
                 setOnlineAlerts((alerts) => [
                   {
