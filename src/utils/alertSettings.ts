@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, apiClient } from '../api';
 
 export type AlertSoundId = 'chime' | 'radar' | 'bell' | 'siren' | 'engine' | 'voice';
 
@@ -20,12 +20,26 @@ export interface CarAlertConfig {
 const STORAGE_KEY = 'autotrack_car_alerts';
 
 export async function loadAllCarAlerts(): Promise<Record<string, CarAlertConfig>> {
+  let local: Record<string, CarAlertConfig> = {};
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    local = raw ? JSON.parse(raw) : {};
   } catch {
-    return {};
+    local = {};
   }
+
+  try {
+    const res = await apiClient.get('/auth/preferences');
+    const remote = res.data?.carAlerts;
+    if (remote && typeof remote === 'object') {
+      const merged = { ...local, ...remote };
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      return merged;
+    }
+  } catch {
+    // ignore offline errors
+  }
+  return local;
 }
 
 export async function saveAllCarAlerts(map: Record<string, CarAlertConfig>): Promise<void> {
@@ -34,6 +48,7 @@ export async function saveAllCarAlerts(map: Record<string, CarAlertConfig>): Pro
   } catch {
     // ignore storage errors
   }
+  void apiClient.patch('/auth/preferences', { carAlerts: map }).catch(() => {});
 }
 
 export function buildTtsUrl(
