@@ -156,9 +156,12 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   function dismissOnlineAlert(alertId: string) {
     setOnlineAlerts((prev) => {
       const target = prev.find((a) => a.id === alertId);
-      if (target && alertDismissTimersRef.current[target.carId]) {
-        clearTimeout(alertDismissTimersRef.current[target.carId]);
-        delete alertDismissTimersRef.current[target.carId];
+      if (target) {
+        if (alertDismissTimersRef.current[target.carId]) {
+          clearTimeout(alertDismissTimersRef.current[target.carId]);
+          delete alertDismissTimersRef.current[target.carId];
+        }
+        socketRef.current?.emit('alert:dismiss', { carId: target.carId, alertId });
       }
       return prev.filter((a) => a.id !== alertId);
     });
@@ -253,9 +256,13 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const refreshCars = useCallback(async () => {
     setRefreshing(true);
     try {
-      const res = await apiClient.get('/cars');
+      const [res, loadedAlerts] = await Promise.all([
+        apiClient.get('/cars'),
+        loadAllCarAlerts(),
+      ]);
       const list: CarWithLiveState[] = res.data || [];
       setCars(list);
+      setCarAlerts(loadedAlerts);
       if (socketRef.current && !socketRef.current.connected) {
         socketRef.current.connect();
       }
@@ -389,6 +396,27 @@ export default function MapScreen({ token, user, onLogout }: Props) {
         setCars((prev) =>
           prev.map((c) => (c.id === payload.carId ? { ...c, status: 'offline' } : c)),
         );
+      });
+
+      socket.on('alert:dismissed', (payload: { carId?: string; alertId?: string }) => {
+        if (payload?.carId && alertDismissTimersRef.current[payload.carId]) {
+          clearTimeout(alertDismissTimersRef.current[payload.carId]);
+          delete alertDismissTimersRef.current[payload.carId];
+        }
+        setOnlineAlerts((prev) =>
+          prev.filter((a) => {
+            if (payload?.alertId && a.id === payload.alertId) return false;
+            if (payload?.carId && a.carId === payload.carId) return false;
+            return true;
+          }),
+        );
+        stopWebAlertAlarm();
+      });
+
+      socket.on('preferences:updated', (prefs: { carAlerts?: Record<string, CarAlertConfig> }) => {
+        if (prefs?.carAlerts && typeof prefs.carAlerts === 'object') {
+          setCarAlerts(prefs.carAlerts);
+        }
       });
     }
 
