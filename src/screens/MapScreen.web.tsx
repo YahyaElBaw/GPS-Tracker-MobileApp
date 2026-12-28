@@ -118,9 +118,14 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   const [onlineAlerts, setOnlineAlerts] = useState<
     Array<{ id: string; carId: string; plate: string; brand: string; model: string; time: string }>
   >([]);
+  const alertDismissTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   useEffect(() => {
     loadAllCarAlerts().then((loaded) => setCarAlerts(loaded));
+    return () => {
+      Object.values(alertDismissTimersRef.current).forEach((t) => clearTimeout(t));
+      alertDismissTimersRef.current = {};
+    };
   }, []);
 
   function getAlertCfg(carId: string): CarAlertConfig {
@@ -149,7 +154,14 @@ export default function MapScreen({ token, user, onLogout }: Props) {
   }
 
   function dismissOnlineAlert(alertId: string) {
-    setOnlineAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    setOnlineAlerts((prev) => {
+      const target = prev.find((a) => a.id === alertId);
+      if (target && alertDismissTimersRef.current[target.carId]) {
+        clearTimeout(alertDismissTimersRef.current[target.carId]);
+        delete alertDismissTimersRef.current[target.carId];
+      }
+      return prev.filter((a) => a.id !== alertId);
+    });
     stopWebAlertAlarm();
   }
 
@@ -343,9 +355,17 @@ export default function MapScreen({ token, user, onLogout }: Props) {
               ) {
                 lastAlertAtRef.current[c.id] = Date.now();
                 startWebAlertAlarm(cfg.sound, buildTtsUrl(c), 10000);
+                const alertId = `${c.id}-${Date.now()}`;
+                if (alertDismissTimersRef.current[c.id]) {
+                  clearTimeout(alertDismissTimersRef.current[c.id]);
+                }
+                alertDismissTimersRef.current[c.id] = setTimeout(() => {
+                  delete alertDismissTimersRef.current[c.id];
+                  setOnlineAlerts((alerts) => alerts.filter((a) => a.id !== alertId));
+                }, 10_000);
                 setOnlineAlerts((alerts) => [
                   {
-                    id: `${c.id}-${Date.now()}`,
+                    id: alertId,
                     carId: c.id,
                     plate: c.plate,
                     brand: c.brand,

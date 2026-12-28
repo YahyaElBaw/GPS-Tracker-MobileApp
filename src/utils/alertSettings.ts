@@ -32,9 +32,8 @@ export async function loadAllCarAlerts(): Promise<Record<string, CarAlertConfig>
     const res = await apiClient.get('/auth/preferences');
     const remote = res.data?.carAlerts;
     if (remote && typeof remote === 'object') {
-      const merged = { ...local, ...remote };
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-      return merged;
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(remote));
+      return remote;
     }
   } catch {
     // ignore offline errors
